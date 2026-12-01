@@ -13,6 +13,44 @@ tags: [react, rendering, memoization, react-compiler]
 - React.memo는 기본적으로 각 prop을 Object.is로 비교하여 불필요한 렌더링을 생략할 수 있다. 자체 state와 구독하는 Context 업데이트는 별개다.
 - useMemo는 각 의존성을 Object.is로 비교하고 변경되지 않으면 일반적으로 캐싱한 계산 결과를 재사용한다. 캐시는 영구 보장이 아니다.
 
+
+### 렌더링과 DOM 변경 흐름
+
+아래는 Strict Mode의 추가 실행, React Compiler 및 별도 메모이제이션을 제외한 예제다.
+
+```mermaid
+flowchart TD
+    A["Trigger: count 상태 업데이트"] --> B["Render: Parent 함수 실행"]
+    B --> C["Button의 새 결과 계산"]
+    B --> D["Child 함수 실행"]
+    C --> E["Reconciliation: 이전 결과와 비교"]
+    D --> E
+    E --> F["Commit: 필요한 DOM 변경 반영"]
+    F --> G["Button 텍스트: 0 → 1"]
+    F --> H["Child DOM: 기존 노드 유지"]
+```
+
+### 객체 참조와 메모이제이션
+
+```mermaid
+flowchart TB
+    subgraph A["일반 객체 생성"]
+        A1["최초 렌더링 user"] --> O1["객체 A: name = React"]
+        A2["다음 렌더링 user"] --> O2["객체 B: name = React"]
+        O1 --> X["Object.is(A, B) = false"]
+        O2 --> X
+        X --> R["memo Child도 리렌더링"]
+    end
+    subgraph B["useMemo: 빈 의존성 배열, 캐시 유지"]
+        B1["최초 렌더링 user"] --> O3["동일 객체 C"]
+        B2["다음 렌더링 user"] --> O3
+        O3 --> Y["Object.is(C, C) = true"]
+        Y --> S["memo Child 렌더링 생략 가능"]
+    end
+```
+
+위 비교는 Child의 자체 state 및 Context 업데이트가 없고 컴포넌트의 동일성이 유지되는 상황이다. memo와 useMemo는 성능 최적화 수단이며 렌더링 생략이나 캐시의 영구 유지를 보장하지 않는다.
+
 ## 오개념
 
 - 부모가 리렌더링된다고 자식이 무조건 실행되는 것은 아니다. memo 등의 최적화에 따라 생략될 수 있다.
@@ -32,6 +70,55 @@ Object.is(user1.name, user2.name); // true
 ```
 
 객체 대신 필요한 원시값만 전달하는 것도 참조 변경으로 인한 불필요한 리렌더링을 줄이는 방법이다. React Compiler는 자동 메모이제이션을 통해 수동 최적화의 필요성을 줄일 수 있다.
+
+
+## 학습 중 직접 물어본 질문과 답변
+
+### Q. Child가 `({ user }: ChildProps)`처럼 구조 분해 할당으로 받는 경우와 `(props: ChildProps)`처럼 props 객체로 받는 경우, 리렌더링 동작이 다른가?
+
+**답변:** 다르지 않다. 두 방식은 컴포넌트에 전달된 props를 접근하는 JavaScript 문법의 차이일 뿐이다. React.memo는 기본적으로 이전 props와 다음 props의 각 속성값을 Object.is로 비교한다. 이 비교는 컴포넌트 함수가 호출되기 전에 이루어지므로 매개변수에서 구조 분해하는지, 함수 내부에서 구조 분해하는지, props.user로 접근하는지에 따라 달라지지 않는다.
+
+```tsx
+import { memo } from 'react';
+
+type ChildProps = {
+  user: { name: string };
+};
+
+const ChildA = memo(({ user }: ChildProps) => {
+  return <div>{user.name}</div>;
+});
+
+const ChildB = memo((props: ChildProps) => {
+  return <div>{props.user.name}</div>;
+});
+
+const ChildC = memo((props: ChildProps) => {
+  const { user } = props;
+  return <div>{user.name}</div>;
+});
+```
+
+세 예제 모두 각각의 동일한 컴포넌트를 다시 렌더링하는 상황에서 props 비교 기준이 같다. 컴포넌트 타입을 A에서 B로 교체하는 상황을 뜻하지 않는다.
+
+```tsx
+const user = { name: 'React' };
+<ChildA user={user} />;
+```
+
+부모 함수가 실행될 때마다 새 객체를 생성하면 name의 값이 같아도 user 참조가 달라져 memo로 렌더링을 생략하지 못한다. 반대로 필요한 원시값인 name만 prop으로 전달하거나, 실제로 필요한 경우 useMemo로 객체 참조를 안정화하는 방법을 고려할 수 있다.
+
+```tsx
+const user = useMemo(() => ({ name: 'React' }), []);
+```
+
+이 경우 일반적인 후속 렌더링에서 동일한 캐시 객체를 재사용하므로 다른 업데이트가 없다면 memo의 렌더링 생략이 가능하다.
+
+관련 공식 문서: [Passing Props to a Component](https://react.dev/learn/passing-props-to-a-component), [memo](https://react.dev/reference/react/memo), [useMemo](https://react.dev/reference/react/useMemo).
+
+### Q. 모든 컴포넌트에 memo, 모든 객체에 useMemo를 적용하자는 제안에 면접에서 어떻게 답변하면 좋은가?
+
+학습자는 무분별한 메모이제이션이 오버 엔지니어링이며 React Compiler 활용이 더 나은 대안일 수 있다고 답했다. 멘토는 리렌더링 자체가 반드시 병목은 아니라는 점, 메모이제이션의 비교 및 캐시 관리 비용, Profiler를 통한 측정과 최적화 전후 검증, Compiler의 호환성 검토 및 점진적 도입을 추가했다. 보완된 전체 답변은 아래 면접 답변 항목에 기록한다.
 
 ## 실무 적용
 
