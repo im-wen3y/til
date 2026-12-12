@@ -94,7 +94,41 @@ flowchart TD
   E --> G["memo Child 렌더링 생략 가능"]
 ```
 
-사용자는 "아 컴포넘트에 전달하는 형태가 중요한거구나"라고 이해를 재확인했다. 이는 별도 질문이 아닌 학습 중 이해 확인 발언이다. 별도의 사용자 질문은 확인되지 않아 Q&A를 임의로 추가하지 않는다.
+사용자는 "아 컴포넘트에 전달하는 형태가 중요한거구나"라고 이해를 재확인했다.
+
+### 학습 중 내가 물어본 질문
+
+**Q. Child에 렌더링되어야 할 데이터가 있으면 React.memo를 쓰면 안 되는 거야?**
+
+아니다. memo는 화면을 고정하는 기능이 아니라 부모 렌더링에서 props가 동일할 때 불필요한 렌더링을 생략할 수 있는 최적화다. props가 달라지거나 자신의 state 또는 구독하는 context가 변경되면 정상적으로 렌더링한다. 객체를 직접 변경하여 동일한 참조를 전달하면 변경을 놓칠 수 있으므로 불변성을 지켜야 한다. 사용자 정의 비교 함수도 실제 변경을 올바르게 판단해야 한다.
+
+```tsx
+const Child = memo(({ name }: { name: string }) => {
+  const [isOpen, setIsOpen] = useState(false);
+
+  return (
+    <button onClick={() => setIsOpen(prev => !prev)}>
+      {name}: {isOpen ? '열림' : '닫힘'}
+    </button>
+  );
+});
+```
+
+name이 동일하더라도 버튼 클릭으로 isOpen이 변경되면 Child는 렌더링한다. 사용자는 이 확인 질문에 정확히 답했다.
+
+```mermaid
+flowchart TD
+  A["memo Child 업데이트"] --> B["부모 렌더링"]
+  A --> C["자신의 state 변경"]
+  A --> D["구독 context 변경"]
+  B --> E{"props 동일?"}
+  E -->|예| F["렌더링 생략 가능"]
+  E -->|아니오| G["정상 렌더링"]
+  C --> G
+  D --> G
+```
+
+props가 자주 바뀌거나 렌더링 비용이 낮다면 memo의 효용이 작을 수 있다. 적용 여부는 실제 성능과 유지보수 비용을 고려해 결정한다. [React 공식 문서: state 업데이트](https://react.dev/reference/react/memo#updating-a-memoized-component-using-state), [context 업데이트](https://react.dev/reference/react/memo#updating-a-memoized-component-using-a-context).
 
 ## 실무 적용
 
@@ -174,4 +208,6 @@ React.memo는 각 props를 기본적으로 Object.is로 비교하여 부모 렌�
 | 함수 참조 비교 | 정답 확인 | 매 렌더링 생성하는 함수 props는 memo Child를 렌더링시킨다고 답변 |
 | useCallback과 memo 역할 분리 | 복습 필요 | memo 없이 useCallback만 적용해도 자식이 렌더링되지 않는다고 답변 |
 
-학습 정리는 완료했으나 마지막 오개념이 교정되었는지는 사용자의 후속 답변으로 확인하지 못했다. 다음 복습에 반영한다.
+| memo와 자신의 state 변경 | 정답 확인 | 직접 질문 후 isOpen 변경 시 렌더링된다고 정확히 답변 |
+
+보충 학습에서 자신의 state 변경은 memo로 막히지 않음을 확인했다. 다만 memo 없이 useCallback만 적용한 경우의 오개념 교정 여부는 별도로 확인하지 못했으므로 다음 복습에 반영한다.
